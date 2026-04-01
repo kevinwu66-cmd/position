@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>STP 4.0 | 戰略決策室</title>
+    <style>
+        :root {
+            --bg: #0f172a; --grid: #334155; --primary: #38bdf8;
+            --danger: #f43f5e; --text: #f8fafc; --accent: #818cf8;
+        }
+        * { box-sizing: border-box; touch-action: none; }
+        body {
+            font-family: 'PingFang TC', system-ui, sans-serif; background: var(--bg);
+            color: var(--text); margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+        }
+        
+        /* HUD 狀態列 */
+        .hud {
+            padding: 20px; background: rgba(15, 23, 42, 0.9); border-bottom: 1px solid var(--grid);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .stat-label { font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
+        .stat-val { font-size: 1rem; color: var(--primary); font-weight: bold; display: block; }
+
+        /* 市場戰略地圖 */
+        #market-arena {
+            flex: 1; position: relative; margin: 15px; border: 2px solid var(--grid);
+            background: 
+                linear-gradient(var(--grid) 1px, transparent 1px),
+                linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+            background-size: 40px 40px; overflow: hidden;
+        }
+        .axis-text { position: absolute; font-size: 0.7rem; font-weight: bold; color: #64748b; z-index: 1; }
+        .top { top: 10px; left: 50%; transform: translateX(-50%); }
+        .bottom { bottom: 10px; left: 50%; transform: translateX(-50%); }
+        .left { left: 10px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+        .right { right: 10px; top: 50%; transform: translateY(-50%) rotate(90deg); }
+
+        /* 競爭廠商 (靜態地雷) */
+        .competitor {
+            position: absolute; width: 38px; height: 38px; background: rgba(244, 63, 94, 0.1);
+            border: 1px solid var(--danger); border-radius: 8px; transform: translate(-50%, -50%);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.5rem; color: var(--danger); font-weight: bold;
+        }
+
+        /* 玩家品牌節點 */
+        #brand-cursor {
+            position: absolute; width: 55px; height: 55px; background: var(--accent);
+            border: 3px solid #fff; border-radius: 50%; transform: translate(-50%, -50%);
+            box-shadow: 0 0 30px var(--accent); z-index: 100;
+            display: flex; align-items: center; justify-content: center;
+            color: white; font-size: 0.75rem; font-weight: bold; text-align: center;
+            transition: transform 0.1s;
+        }
+
+        /* 建議面板 */
+        #feedback-panel {
+            position: fixed; inset: 0; background: rgba(15, 23, 42, 0.98); z-index: 1000;
+            display: none; flex-direction: column; justify-content: center; align-items: center; padding: 40px; text-align: center;
+        }
+        .advice-box { background: #1e293b; padding: 25px; border-radius: 16px; border: 1px solid var(--primary); max-width: 500px; }
+        .btn-action {
+            margin-top: 30px; padding: 15px 40px; background: var(--primary);
+            border: none; border-radius: 12px; font-weight: bold; font-size: 1rem; color: #0f172a;
+        }
+    </style>
+</head>
+<body>
+
+<div class="hud">
+    <div><span class="stat-label">利益水準 (Benefits)</span><span class="stat-val" id="benefit-stat">50%</span></div>
+    <div><span class="stat-label">價格水準 (Price)</span><span class="stat-val" id="price-stat">50%</span></div>
+    <div style="text-align:right;"><span class="stat-label">競爭狀態</span><span class="stat-val" id="threat-stat">穩定</span></div>
+</div>
+
+<div id="market-arena">
+    <div class="axis-text top">高價格 (High Price)</div><div class="axis-text bottom">低價格 (Low Price)</div>
+    <div class="axis-text left">低利益 (Low Benefits)</div><div class="axis-text right">高利益 (High Benefits)</div>
+
+    <div class="competitor" style="top: 15%; left: 80%;">頂級 A</div>
+    <div class="competitor" style="top: 30%; left: 30%;">老牌 B</div>
+    <div class="competitor" style="top: 50%; left: 50%;">主流 C</div>
+    <div class="competitor" style="top: 75%; left: 25%;">低價 D</div>
+    <div class="competitor" style="top: 85%; left: 75%;">新銳 E</div>
+    <div class="competitor" style="top: 15%; left: 45%;">特規 F</div>
+
+    <div id="brand-cursor" style="top: 50%; left: 10%;">DRAG<br>ME</div>
+</div>
+
+<div style="padding: 20px; background: #000;">
+    <button class="btn-action" style="width:100%; margin:0;" onclick="analyzePosition()">確認定位並檢視戰略建議</button>
+</div>
+
+<div id="feedback-panel">
+    <div class="advice-box">
+        <h2 id="strategy-title" style="color:var(--primary); margin-top:0;">戰略評估</h2>
+        <p id="strategy-desc" style="line-height: 1.6; color:#cbd5e1;"></p>
+    </div>
+    <button class="btn-action" onclick="closePanel()">返回調整</button>
+</div>
+
+<script>
+    const cursor = document.getElementById('brand-cursor');
+    const arena = document.getElementById('market-arena');
+    let currentX = 10, currentY = 50;
+
+    // --- 強化版觸控移動 ---
+    function onMove(e) {
+        e.preventDefault();
+        const t = e.touches ? e.touches[0] : e;
+        const rect = arena.getBoundingClientRect();
+        
+        currentX = ((t.clientX - rect.left) / rect.width) * 100;
+        currentY = ((t.clientY - rect.top) / rect.height) * 100;
+
+        currentX = Math.max(5, Math.min(95, currentX));
+        currentY = Math.max(5, Math.min(95, currentY));
+
+        cursor.style.left = currentX + '%';
+        cursor.style.top = currentY + '%';
+        
+        // 即時更新 HUD
+        document.getElementById('benefit-stat').innerText = Math.round(currentX) + '%';
+        document.getElementById('price-stat').innerText = Math.round(100 - currentY) + '%';
+        
+        updateThreat(currentX, currentY);
+    }
+
+    arena.addEventListener('touchmove', onMove, { passive: false });
+    arena.addEventListener('mousemove', (e) => { if(e.buttons > 0) onMove(e); });
+
+    function updateThreat(px, py) {
+        let minD = 100;
+        document.querySelectorAll('.competitor').forEach(v => {
+            const vx = parseFloat(v.style.left), vy = parseFloat(v.style.top);
+            const d = Math.sqrt(Math.pow(px-vx, 2) + Math.pow(py-vy, 2));
+            if(d < minD) minD = d;
+        });
+        const stat = document.getElementById('threat-stat');
+        if(minD < 10) { stat.innerText = "過度競爭"; stat.style.color = "var(--danger)"; }
+        else { stat.innerText = "穩定"; stat.style.color = "var(--primary)"; }
+    }
+
+    function analyzePosition() {
+        const benefit = currentX;
+        const price = 100 - currentY;
+        let title = "", desc = "";
+
+        // 偵測碰撞
+        let minD = 100;
+        document.querySelectorAll('.competitor').forEach(v => {
+            const d = Math.sqrt(Math.pow(benefit-parseFloat(v.style.left), 2) + Math.pow((100-price)-parseFloat(v.style.top), 2));
+            if(d < minD) minD = d;
+        });
+
+        if(minD < 8) {
+            title = "❌ 品牌重疊風險";
+            desc = "你正試圖進入一個已經飽和的區隔。除非你擁有絕對的成本優勢，否則將陷入毀滅性的價格戰，難以創造差異化價值 。";
+        } else if (benefit > 70 && price > 70) {
+            title = "💎 多更多 (More for More)";
+            desc = "這是典型的旗艦定位。你提供最高利益並收取高價，適合鎖定追求地位與品質的利基客群。請確保你的產品品質能支撐此溢價 [cite: 59]。";
+        } else if (benefit > 70 && price < 40) {
+            title = "🚀 多更少 (More for Less)";
+            desc = "最具攻擊性的戰略！你提供高利益但價格低廉。短期內能迅速搶占市佔，但長期而言，維持此價值主張非常困難，利潤率將面臨極大挑戰 。";
+        } else if (benefit > 70 && price >= 40 && price <= 70) {
+            title = "⚔️ 多等同 (More for the Same)";
+            desc = "這是攻擊市場領導者的好方式。提供比競爭對手更好的品質，但價格相同，能有效吸引現有競爭者的顧客轉向 [cite: 59]。";
+        } else if (benefit < 40 && price < 30) {
+            title = "📦 少得多 (Less for Much Less)";
+            desc = "這是一個穩健的利基選擇。你放棄了不必要的機能，轉而提供極致的低價，滿足只需要『基本功能』的消費者需求 [cite: 60]。";
+        } else if (benefit < 40 && price > 60) {
+            title = "🚫 失敗定位 (Failing Strategy)";
+            desc = "消費者不笨。當你提供的利益低於平均，價格卻高於平均時，這是一個無法獲利的定位。請重新考慮你的產品設計或定價策略 [cite: 60]。";
+        } else {
+            title = "⚖️ 等同少 (The Same for Less)";
+            desc = "穩健的選擇。提供與大品牌相似的品質，但透過營收效率降低價格，是吸引務實型消費者的強大誘因 [cite: 59]。";
+        }
+
+        document.getElementById('strategy-title').innerText = title;
+        document.getElementById('strategy-desc').innerText = desc;
+        document.getElementById('feedback-panel').style.display = 'flex';
+    }
+
+    function closePanel() { document.getElementById('feedback-panel').style.display = 'none'; }
+</script>
+
+</body>
+</html>
